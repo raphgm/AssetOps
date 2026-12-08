@@ -1,0 +1,58 @@
+# In-cluster, OpenAI-compatible model endpoint for AssetOps Intelligence.
+# The same manifest applies to AKS in Azure and to AKS on Azure Local (Arc): both are conformant Kubernetes.
+# The server image is interchangeable: anything that serves /v1/chat/completions works with FoundryProvider.
+apiVersion: v1
+kind: Namespace
+metadata: { name: assetops }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: models, namespace: assetops }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inference, namespace: assetops, labels: { app: inference } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: inference } }
+  template:
+    metadata: { labels: { app: inference } }
+    spec:
+      initContainers:
+        - name: fetch-model
+          image: curlimages/curl:8.11.1
+          command: ["sh", "-c", "test -s /models/model.gguf || curl -fL -o /models/model.gguf \"$MODEL_URL\""]
+          env: [{ name: MODEL_URL, value: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf" }]
+          volumeMounts: [{ name: models, mountPath: /models }]
+      containers:
+        - name: server
+          image: ghcr.io/ggml-org/llama.cpp:server
+          args: ["-m", "/models/model.gguf", "--alias", "assetops-local", "--host", "0.0.0.0", "--port", "5273", "-c", "8192", "--jinja"]
+          ports: [{ containerPort: 5273 }]
+          resources:
+            requests: { cpu: "2", memory: 3Gi }
+            limits: { memory: 4Gi }
+          readinessProbe: { httpGet: { path: /health, port: 5273 }, periodSeconds: 10, failureThreshold: 30 }
+          volumeMounts: [{ name: models, mountPath: /models }]
+      volumes: [{ name: models, persistentVolumeClaim: { claimName: models } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inference, namespace: assetops }
+spec:
+  selector: { app: inference }
+  ports: [{ port: 5273, targetPort: 5273 }]
+---
+# Only the AssetOps web pods may call the model. Nothing outside the namespace can.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: inference-from-app-only, namespace: assetops }
+spec:
+  podSelector: { matchLabels: { app: inference } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: assetops-web } } }]
+      ports: [{ port: 5273 }]

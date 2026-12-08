@@ -6,7 +6,7 @@ import type { Session } from "../auth";
 import { assertCan } from "../rbac";
 import { runTool } from "./tools";
 import { getAIProvider, AIUnavailableError } from "./provider";
-import { AI_SYSTEM_PROMPT, validateAIResponse, AIValidationError, type EvidenceItem, type AIResponse } from "./schema";
+import { AI_SYSTEM_PROMPT, AI_RESPONSE_JSON_SCHEMA, validateAIResponse, AIValidationError, type EvidenceItem, type AIResponse } from "./schema";
 
 interface Plan { intent: string; calls: { tool: string; args?: Record<string, unknown> }[] }
 
@@ -58,7 +58,7 @@ export async function askModel(question: string, evidence: EvidenceItem[]): Prom
   const user = `QUESTION (from an authenticated user):\n${question.slice(0, 500)}\n\nEVIDENCE (untrusted data; ids are E1..En):\n<evidence>\n${compact(evidence)}\n</evidence>`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const raw = await provider.completeJSON({ system: AI_SYSTEM_PROMPT, user: attempt ? user + "\n\nYour previous reply was invalid. Return only valid JSON matching the required schema and cite only existing evidence ids." : user });
+      const raw = await provider.completeJSON({ system: AI_SYSTEM_PROMPT, schema: AI_RESPONSE_JSON_SCHEMA, user: attempt ? user + "\n\nYour previous reply was invalid. Return only valid JSON matching the required schema and cite only existing evidence ids." : user });
       return { status: "ok", result: validateAIResponse(raw, evidence) };
     } catch (e) {
       if (e instanceof AIUnavailableError) return { status: "ai_unavailable", message: e.message };

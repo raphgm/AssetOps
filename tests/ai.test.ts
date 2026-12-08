@@ -31,7 +31,7 @@ describe("AI tool authorization", () => {
   it("lets managers run tools and scopes data to their organisation", async () => {
     const other = await makeWorld("AI2", { assets: 1 });
     const r = await runTool(W.sessions.ICT_MANAGER, "search_assets", { limit: 25 });
-    expect((r.data as { total: number }).total).toBe(4);
+    expect((r.data as { total_matching: number }).total_matching).toBe(4);
     const x = await runTool(other.sessions.ICT_MANAGER, "get_asset", { id: W.assets[0].id });
     expect((x.data as { found: boolean }).found).toBe(false);   // cannot reach another tenant's asset by id
     const y = await runTool(other.sessions.ICT_MANAGER, "get_similar_incidents", { categoryId: W.catIds.Printer });

@@ -23,7 +23,7 @@ export const TOOLS: Record<string, Tool> = {
       ...(a.riskLevel ? { riskLevel: str(a.riskLevel) } : {}),
     });
     const [rows, total] = await Promise.all([db.asset.findMany({ where, take: int(a.limit, 10), orderBy: { maintenanceCount: "desc" }, select: { id: true, tag: true, make: true, model: true, maintenanceCount: true, healthScore: true, riskLevel: true, department: { select: { name: true } } } }), db.asset.count({ where })]);
-    return { title: minRepairs ? `Assets with more than ${minRepairs} repairs` : "Asset search", data: { total, shown: rows.length, assets: rows.map((r) => ({ id: r.id, tag: r.tag, device: `${r.make} ${r.model}`, department: r.department.name, repairs: r.maintenanceCount, health: r.healthScore, risk: r.riskLevel })) }, href: "/app/assets" };
+    return { title: minRepairs ? `Assets with more than ${minRepairs} repairs` : "Asset search", data: { total_matching: total, sample_size: rows.length, note: `${total} assets match in total; "assets" lists only the first ${rows.length} as examples.`, assets: rows.map((r) => ({ id: r.id, tag: r.tag, device: `${r.make} ${r.model}`, department: r.department.name, repairs: r.maintenanceCount, health: r.healthScore, risk: r.riskLevel })) }, href: "/app/assets" };
   } },
   get_asset: { perm: "asset:read", run: async (s, a) => {
     const x = await db.asset.findFirst({ where: assetScope(s, { OR: [{ id: str(a.id) }, { tag: str(a.tag) }] }), include: { department: true, location: true, vendor: true, type: true } });

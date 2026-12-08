@@ -54,6 +54,8 @@ export const aiResponseSchema = z.object({
   actions: z.array(z.object({ type: z.enum(["create_fleet_inspection", "open_asset", "view_evidence"]), label: z.string().max(80) })).max(5),
 });
 export type AIResponse = z.infer<typeof aiResponseSchema>;
+/** The same contract as JSON Schema, for servers that can constrain decoding to it. */
+export const AI_RESPONSE_JSON_SCHEMA = z.toJSONSchema(aiResponseSchema) as object;
 
 export interface EvidenceItem { id: string; tool: string; title: string; data: unknown; href?: string }
 
@@ -69,5 +71,34 @@ export function validateAIResponse(raw: string, evidence: EvidenceItem[]): AIRes
   const r = parsed.data;
   if (r.facts.some((f) => f.refs.some((x) => !ids.has(x))) || r.evidence.some((x) => !ids.has(x))) throw new AIValidationError("The AI response cited evidence that does not exist.");
   if (evidence.length === 0 && r.confidence !== "insufficient") throw new AIValidationError();
+  const bad = ungroundedNumbers([r.summary, ...r.facts.map((f) => f.text)].join(" "), evidence);
+  if (bad.length) throw new AIValidationError(`The AI response stated figures that are not in the evidence: ${bad.slice(0, 3).join(", ")}.`);
   return r;
+}
+
+/**
+ * Schema checks catch the wrong shape, not the wrong number. Every figure the model states in the summary
+ * or a fact must be a number present in the evidence (or a count of a list in it, or a fraction shown as a %).
+ * Only money and figures of 100 or more are checked: small counts ("in 30 days", "3 repairs") are usually
+ * time windows or echoes of the question, and blocking them would reject good answers.
+ */
+export function ungroundedNumbers(text: string, evidence: EvidenceItem[]): string[] {
+  const known = new Set<number>();
+  const walk = (v: unknown) => {
+    if (typeof v === "number") { known.add(v); if (Math.abs(v) < 1) known.add(Math.round(v * 1000) / 10); }
+    else if (typeof v === "string") { for (const m of v.matchAll(/-?\d[\d,]*(?:\.\d+)?/g)) known.add(Number(m[0].replace(/,/g, ""))); }
+    else if (Array.isArray(v)) { known.add(v.length); v.forEach(walk); }
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  evidence.forEach((e) => walk(e.data));
+  const near = (n: number) => [...known].some((k) => k === n || (Math.abs(n) >= 100 && Math.abs(k - n) / Math.abs(n) < 0.005));
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:[$€£₦]\s?)?-?\d[\d,]*(?:\.\d+)?\s?(?:%|[kKmMbB]\b)?/g)) {
+    const raw = m[0].trim(); let n = Number(raw.replace(/[^\d.-]/g, ""));
+    if (/[kK]$/.test(raw)) n *= 1e3; else if (/[mM]$/.test(raw)) n *= 1e6; else if (/[bB]$/.test(raw)) n *= 1e9;
+    const money = /^[$€£₦]/.test(raw);
+    if (!Number.isFinite(n) || (!money && Math.abs(n) < 100)) continue;
+    if (/^[$€£]/.test(raw) || !near(n)) out.push(raw);
+  }
+  return out;
 }
